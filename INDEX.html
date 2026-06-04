@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini Powered Animal Flip Game</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Comfortaa:wght@700&family=Afacad+Flux:wght@500&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Afacad Flux', sans-serif;
+            background-color: #f0f4f8;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+        }
+
+        h1 { font-family: 'Comfortaa', cursive; color: #2c3e50; margin-bottom: 5px; }
+        .subtitle { font-size: 18px; color: #7f8c8d; margin-bottom: 20px; text-align: center; }
+
+        .api-panel {
+            background: white; padding: 15px; border-radius: 10px; margin-bottom: 20px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05); display: flex; gap: 10px; align-items: center;
+        }
+        input, select, button {
+            padding: 10px; border-radius: 5px; border: 1px solid #ccc; font-size: 16px;
+        }
+        button { background-color: #3498db; color: white; cursor: pointer; border: none; font-weight: bold;}
+        button:hover { background-color: #2980b9; }
+
+        .game-board {
+            display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px;
+            max-width: 800px; width: 100%; margin-bottom: 20px;
+        }
+
+        .card { height: 160px; perspective: 1000px; cursor: pointer; }
+        .card-inner {
+            position: relative; width: 100%; height: 100%; text-align: center;
+            transition: transform 0.6s; transform-style: preserve-3d;
+            box-shadow: 0 8px 15px rgba(0,0,0,0.1); border-radius: 15px;
+        }
+
+        .card.flipped .card-inner, .card.matched .card-inner { transform: rotateY(180deg); }
+        .card.matched .card-inner { box-shadow: 0 0 15px #2ecc71; pointer-events: none; }
+
+        .card-front, .card-back {
+            position: absolute; width: 100%; height: 100%;
+            backface-visibility: hidden; border-radius: 15px;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            padding: 10px; box-sizing: border-box;
+        }
+
+        .card-back { background: linear-gradient(135deg, #6a11cb 0%, #2575fc 100%); color: white; font-size: 40px; }
+        .card-front { background-color: white; transform: rotateY(180deg); border: 3px solid #2575fc; }
+
+        .word-text { font-family: 'Comfortaa', cursive; font-size: 24px; color: #2c3e50; }
+        .hint-text { font-size: 16px; color: #7f8c8d; text-align: center; }
+
+        .tutor-panel {
+            max-width: 800px; width: 100%; background: white; padding: 20px;
+            border-radius: 15px; box-shadow: 0 10px 20px rgba(0,0,0,0.05);
+            display: none; margin-top: 20px;
+        }
+        .tutor-panel h3 { margin-top: 0; color: #2c3e50; font-family: 'Comfortaa', cursive;}
+
+        .loading { display: none; color: #e67e22; font-weight: bold; margin: 10px; }
+    </style>
+</head>
+<body>
+
+    <h1>🧠 Gemini AI Animal Matcher 🐾</h1>
+    <div class="subtitle">Powered by Gemini API - Generates dynamic levels, hints, and learning materials!</div>
+
+    <div class="api-panel">
+        <input type="password" id="apiKey" placeholder="Enter Gemini API Key" value="">
+        <select id="difficulty">
+            <option value="Basic">Basic Animals (e.g., Cat, Dog)</option>
+            <option value="Advanced">Advanced Animals (e.g., Cheetah, Platypus)</option>
+            <option value="Mythical">Mythical Creatures (e.g., Dragon, Phoenix)</option>
+        </select>
+        <button onclick="generateAILevel()">Generate AI Level</button>
+        <button onclick="getAIHint()" style="background-color: #e67e22;">Get AI Hint</button>
+    </div>
+
+    <div class="loading" id="loadingStatus">🔮 Gemini AI is thinking... Please wait...</div>
+
+    <div class="game-board" id="board"></div>
+
+    <div class="tutor-panel" id="tutorPanel">
+        <h3>🧑‍🏫 Gemini AI Learning Companion</h3>
+        <div id="tutorContent">Click a matched card to learn fun facts and sentences!</div>
+    </div>
+
+    <script type="importmap">
+      {
+        "imports": {
+          "@google/genai": "https://esm.run/@google/genai"
+        }
+      }
+    </script>
+
+    <script type="module">
+        import { GoogleGenAI } from '@google/genai';
+
+        // Default local pool just in case
+        let currentPool = [
+            { id: '1', type: 'word', content: 'Elephant' }, { id: '1', type: 'hint', content: 'Huge, grey, has a long trunk' },
+            { id: '2', type: 'word', content: 'Lion' }, { id: '2', type: 'hint', content: 'King of the jungle, golden mane' },
+            { id: '3', type: 'word', content: 'Monkey' }, { id: '3', type: 'hint', content: 'Loves bananas, climbs trees' },
+            { id: '4', type: 'word', content: 'Panda' }, { id: '4', type: 'hint', content: 'Black and white, eats bamboo' }
+        ];
+
+        let flippedCards = [];
+        let matchedCount = 0;
+
+        // Initialize default board
+        window.onload = () => { renderBoard(currentPool); };
+
+        // Helper to get Gemini Client
+        function getGeminiClient() {
+            const apiKey = document.getElementById('apiKey').value;
+            if (!apiKey) {
+                alert('Please enter your Gemini API Key first!');
+                return null;
+            }
+            return new GoogleGenAI({ apiKey: apiKey });
+        }
+
+        // FEATURE 1: AI Level Generator using Gemini API
+        window.generateAILevel = async function() {
+            const ai = getGeminiClient();
+            if (!ai) return;
+
+            const difficulty = document.getElementById('difficulty').value;
+            document.getElementById('loadingStatus').style.display = 'block';
+
+            const prompt = `Generate a JSON array containing 4 unique animals or creatures based on the theme "${difficulty}". 
+            Each animal must have a "name" (1 word) and a short descriptive "hint" (max 6 words). 
+            Return ONLY a raw JSON array matching this structure: 
+            [{"name": "AnimalName", "hint": "Short description text"}]`;
+
+            try {
+                const response = await ai.models.generateContent({
+                    model: 'gemini-2.5-flash',
+                    contents: prompt,
+                    config: { responseMimeType: "application/json" }
+                });
+
+                const data = JSON.parse(response.text);
+                
+                // Transform JSON to game structure (4 pairs = 8 cards)
+                currentPool = [];
+                data.forEach((item, index) => {
+                    currentPool.push({ id: String(index), type: 'word', content: item.name });
+                    currentPool.push({ id: String(index), type: 'hint', content: item.hint });
+                });
+
+                renderBoard(currentPool);
+                document.getElementById('tutorPanel').style.display = 'none';
+            } catch (error) {
+                console.error(error);
+                alert('Failed to generate level with Gemini. Checking console for errors.');
+            } finally {
+                document.getElementById('loadingStatus').style.display = 'none';
+            }
+        }
+
+        // FEATURE 2: AI Hint Provider
+        window.getAIHint = async function() {
+            const ai = getGeminiClient();
+            if (!ai) return;
+
+            // Find an unmatched card ID
+            const unmatched = Array.from(document.querySelectorAll('.card:not(.matched)'));
+            if(unmatched.length === 0) return alert("Everything is matched!");
+            
+            const randomCardText = unmatched[0].querySelector('.word-text, .hint-text').innerText;
+            document.getElementById('loadingStatus').style.display = 'block';
+
+            try {
+                const response = await ai.models.generateContent({
+                    model: 'gemini-2.5-flash',
+                    contents: `Give me a very short, cryptic, playful riddle or sound clue for an animal related to "${randomCardText}". Do not reveal the exact name.`
+                });
+                alert(`🔮 Gemini's Spy Hint: ${response.text}`);
+            } catch (error) {
+                alert('Could not fetch hint.');
+            } finally {
+                document.getElementById('loadingStatus').style.display = 'none';
+            }
+        }
+
+        // FEATURE 3: AI Tutor (Triggered upon selecting a matched card)
+        async function runAITutor(animalName) {
+            const ai = getGeminiClient();
+            if (!ai) return; // Silent fallback if no key
+
+            document.getElementById('tutorPanel').style.display = 'block';
+            document.getElementById('tutorContent').innerHTML = `<em>Loading tutor profile for ${animalName}...</em>`;
+
+            try {
+                const response = await ai.models.generateContent({
+                    model: 'gemini-2.5-flash',
+                    contents: `The student just learned the animal word "${animalName}". 
+                    Provide: 
+                    1. A simple, fun example sentence using this word suitable for ESL kids.
+                    2. A "Did you know?" fun fact about this animal. 
+                    Format in clean HTML paragraphs.`
+                });
+                document.getElementById('tutorContent').innerHTML = response.text;
+            } catch (error) {
+                document.getElementById('tutorContent').innerText = "Failed to load AI Tutor insights.";
+            }
+        }
+
+        // CORE GAME ENGINE
+        function renderBoard(cardDataPool) {
+            const board = document.getElementById('board');
+            board.innerHTML = '';
+            flippedCards = [];
+            matchedCount = 0;
+
+            const shuffled = [...cardDataPool].sort(() => Math.random() - 0.5);
+
+            shuffled.forEach((data, index) => {
+                const card = document.createElement('div');
+                card.classList.add('card');
+                card.dataset.id = data.id;
+                card.dataset.content = data.content;
+                card.dataset.index = index;
+
+                let frontHTML = data.type === 'word' 
+                    ? `<div class="word-text">${data.content}</div>`
+                    : `<div class="hint-text">🔍 ${data.content}</div>`;
+
+                card.innerHTML = `
+                    <div class="card-inner">
+                        <div class="card-front">${frontHTML}</div>
+                        <div class="card-back">?</div>
+                    </div>
+                `;
+
+                card.addEventListener('click', () => handleCardFlip(card));
+                board.appendChild(card);
+            });
+        }
+
+        function handleCardFlip(card) {
+            if (flippedCards.length >= 2 || card.classList.contains('flipped') || card.classList.contains('matched')) return;
+
+            card.classList.add('flipped');
+            flippedCards.push(card);
+
+            if (flippedCards.length === 2) {
+                const [c1, c2] = flippedCards;
+                if (c1.dataset.id === c2.dataset.id && c1.dataset.index !== c2.dataset.index) {
+                    c1.classList.add('matched');
+                    c2.classList.add('matched');
+                    flippedCards = [];
+                    
+                    // Trigger AI Tutor for the matched animal
+                    const animalName = c1.querySelector('.word-text') ? c1.dataset.content : c2.dataset.content;
+                    runAITutor(animalName);
+                } else {
+                    setTimeout(() => {
+                        c1.classList.remove('flipped');
+                        c2.classList.remove('flipped');
+                        flippedCards = [];
+                    }, 1000);
+                }
+            }
+        }
+    </script>
+</body>
+</html>
